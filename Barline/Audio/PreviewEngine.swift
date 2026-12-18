@@ -19,6 +19,7 @@ final class PreviewEngine: MetronomeEngine {
     private let clock: () -> TimeInterval
     private var nextBeatTime: TimeInterval = 0
     private var nextBeatIndex = 0
+    private var nextBeatCount = 0
     private var lastToken = 0
     private var lastBeat: BeatEvent?
 
@@ -33,6 +34,7 @@ final class PreviewEngine: MetronomeEngine {
         lastToken = parameters.barResetToken
         nextBeatTime = clock()
         nextBeatIndex = 0
+        nextBeatCount = 0
         lastBeat = nil
         isRunning = true
     }
@@ -59,8 +61,9 @@ final class PreviewEngine: MetronomeEngine {
                 nextBeatIndex = 0
             }
             let duration = 60.0 / Double(max(1, q.bpm))
-            lastBeat = BeatEvent(beatIndex: nextBeatIndex, hostTime: nextBeatTime, duration: duration)
+            lastBeat = BeatEvent(beatIndex: nextBeatIndex, count: nextBeatCount, hostTime: nextBeatTime, duration: duration)
             nextBeatTime += duration
+            nextBeatCount += 1
             nextBeatIndex = (nextBeatIndex + 1) % max(1, q.beatsPerBar)
         }
         return lastBeat

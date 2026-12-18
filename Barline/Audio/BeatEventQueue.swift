@@ -13,7 +13,7 @@ nonisolated final class BeatEventQueue: @unchecked Sendable {
     init(capacity: Int = 128) {
         self.capacity = max(64, capacity)
         storage = .allocate(capacity: self.capacity)
-        storage.initialize(repeating: BeatEvent(beatIndex: 0, hostTime: 0, duration: 0), count: self.capacity)
+        storage.initialize(repeating: BeatEvent(beatIndex: 0, count: 0, hostTime: 0, duration: 0), count: self.capacity)
     }
 
     deinit {

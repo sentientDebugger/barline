@@ -3,8 +3,8 @@ import Foundation
 @testable import Barline
 
 struct BeatClockTests {
-    private func beat(_ i: Int, at t: Double = 100, dur: Double = 0.5) -> BeatEvent {
-        BeatEvent(beatIndex: i, hostTime: t, duration: dur)
+    private func beat(_ i: Int, count: Int? = nil, at t: Double = 100, dur: Double = 0.5) -> BeatEvent {
+        BeatEvent(beatIndex: i, count: count ?? i, hostTime: t, duration: dur)
     }
 
     @Test func noBeatIsRest() {
@@ -23,14 +23,24 @@ struct BeatClockTests {
         #expect(BeatClock.state(beat: beat(1), now: 100.5).swing == 0)
     }
 
-    @Test func phaseClampsAndExpires() {
+    @Test func latePhasesHoldAtTheEndOfTheSweep() {
         #expect(BeatClock.state(beat: beat(0), now: 100.5).swing == 1)
-        #expect(BeatClock.state(beat: beat(0), now: 100.6).swing == 1)       // phase 1.2
-        #expect(BeatClock.state(beat: beat(0), now: 100.6).beatIndex == 0)
-        let late = BeatClock.state(beat: beat(0), now: 100.61)               // > 1.2
-        #expect(late.swing == nil && late.beatIndex == nil)
-        let early = BeatClock.state(beat: beat(0), now: 99.9)                // negative
-        #expect(early.swing == nil && early.beatIndex == nil && !early.flash)
+        let late = BeatClock.state(beat: beat(0), now: 103)                  // long after the beat
+        #expect(late.swing == 1 && late.beatIndex == 0 && !late.flash)
+        #expect(BeatClock.state(beat: beat(1), now: 103).swing == 0)         // odd beat holds at 0
+        let early = BeatClock.state(beat: beat(0), now: 99.9)                // negative phase
+        #expect(early == .rest)
+        #expect(BeatClock.state(beat: beat(0, dur: 0), now: 100) == .rest)   // no duration
+    }
+
+    @Test func directionContinuesAcrossTheBarLine() {
+        // 3 beats per bar: index 2 / count 2 sweeps forward and ends at 1;
+        // index 0 / count 3 starts at 1 and sweeps back, so the needle never jumps.
+        #expect(BeatClock.state(beat: beat(2, count: 2), now: 100.5).swing == 1)
+        #expect(BeatClock.state(beat: beat(0, count: 3), now: 100).swing == 1)
+        #expect(BeatClock.state(beat: beat(0, count: 3), now: 100.25).swing == 0.5)
+        #expect(BeatClock.state(beat: beat(0, count: 3), now: 100.5).swing == 0)
+        #expect(BeatClock.state(beat: beat(1, count: 4), now: 100).swing == 0)
     }
 
     @Test func flashLightsBrieflyOnEveryBeat() {
@@ -58,6 +68,13 @@ struct TapTempoTests {
         _ = t.tap(at: 0.4)
         let bpm = t.tap(at: 1.2)       // mean interval 0.6
         #expect(abs((bpm ?? 0) - 100) < 1e-9)
+    }
+
+    @Test func longGapAfterASteadyRhythmStartsOver() {
+        var t = TapTempo()
+        _ = t.tap(at: 0); _ = t.tap(at: 0.5); _ = t.tap(at: 1.0); _ = t.tap(at: 1.5)
+        #expect(t.tap(at: 3.6) == nil)           // 2.1 s gap > 2 x 0.5 s mean: restart
+        #expect(abs((t.tap(at: 4.1) ?? 0) - 120) < 1e-6)
     }
 
     @Test func oldTapsFallOutOfWindow() {
@@ -324,6 +341,17 @@ struct MetronomeModelTests {
         #expect(try await eventually { m.memoryHint == "" })
     }
 
+    @Test func armedHintIsRestoredAfterATransientHint() async throws {
+        struct Boom: Error {}
+        let (m, e, _) = make()
+        m.toggleWrite()
+        e.startError = Boom()
+        m.start()
+        #expect(m.memoryHint == MetronomeModel.audioUnavailableHint)
+        #expect(try await eventually { m.memoryHint == MetronomeModel.armedHint })
+        #expect(m.writeArmed)
+    }
+
     @Test func armedHintSurvivesTransientTimeout() async throws {
         let (m, _, _) = make()
         m.hitSlot(0)            // transient hint
@@ -419,5 +447,60 @@ struct DeviceFitTests {
         #expect(!DeviceView.isWide(CGSize(width: 1032, height: 1346)))
         #expect(!DeviceView.isWide(CGSize(width: 744, height: 500)))
         #expect(!DeviceView.isWide(CGSize(width: 390, height: 763)))
+    }
+}
+
+struct TempoKnobDragTests {
+    private let center = CGPoint(x: 70, y: 70)
+
+    private func point(angle: Double, radius: CGFloat) -> CGPoint {
+        let a = angle * .pi / 180
+        return CGPoint(x: center.x + radius * CGFloat(cos(a)), y: center.y + radius * CGFloat(sin(a)))
+    }
+
+    @Test func slideThroughTheCentreGivesNoSteps() {
+        var drag = TempoKnobDrag()
+        let start = CGPoint(x: 67, y: 70)
+        var total = 0
+        for x in stride(from: 67.0, through: 73.0, by: 1.0) {
+            total += drag.steps(at: CGPoint(x: x, y: 70), start: start, center: center,
+                                deadZone: 18, bpm: 120, range: 30...250).count
+        }
+        #expect(total == 0)
+    }
+
+    @Test func quarterTurnAtTheRimIsTwentyTwoSteps() {
+        var drag = TempoKnobDrag()
+        let start = point(angle: 0, radius: 50)
+        var steps: [Int] = []
+        for deg in stride(from: 0.0, through: 90.0, by: 10.0) {
+            steps += drag.steps(at: point(angle: deg, radius: 50), start: start, center: center,
+                                deadZone: 18, bpm: 120, range: 30...250)
+        }
+        #expect(steps.count == 22)               // 90 degrees / 4 per BPM
+        #expect(steps.allSatisfy { $0 == 1 })
+    }
+
+    @Test func newStartLocationReseedsInsteadOfJumping() {
+        var drag = TempoKnobDrag()
+        let first = point(angle: 0, radius: 50)
+        _ = drag.steps(at: first, start: first, center: center, deadZone: 18, bpm: 120, range: 30...250)
+        _ = drag.steps(at: point(angle: 20, radius: 50), start: first, center: center,
+                       deadZone: 18, bpm: 120, range: 30...250)
+        // A new touch on the opposite side, without the old gesture ending.
+        let second = point(angle: 180, radius: 50)
+        let jump = drag.steps(at: second, start: second, center: center, deadZone: 18, bpm: 120, range: 30...250)
+        #expect(jump.isEmpty)
+    }
+
+    @Test func leavingTheDeadZoneReseedsTheAngle() {
+        var drag = TempoKnobDrag()
+        let start = point(angle: 0, radius: 50)
+        _ = drag.steps(at: start, start: start, center: center, deadZone: 18, bpm: 120, range: 30...250)
+        _ = drag.steps(at: center, start: start, center: center, deadZone: 18, bpm: 120, range: 30...250)
+        // Comes out on the far side: no jump.
+        let out = drag.steps(at: point(angle: 180, radius: 50), start: start, center: center,
+                             deadZone: 18, bpm: 120, range: 30...250)
+        #expect(out.isEmpty)
     }
 }

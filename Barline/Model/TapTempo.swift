@@ -7,6 +7,11 @@ nonisolated struct TapTempo: Sendable {
 
     /// Records a tap and returns the (unrounded) bpm once two taps are in the window.
     mutating func tap(at time: TimeInterval) -> Double? {
+        // A gap much longer than the current rhythm starts a new count.
+        if taps.count >= 2 {
+            let mean = (taps[taps.count - 1] - taps[0]) / Double(taps.count - 1)
+            if time - taps[taps.count - 1] > 2 * mean { taps.removeAll() }
+        }
         taps.removeAll { time - $0 >= Self.window }
         taps.append(time)
         guard taps.count >= 2 else { return nil }

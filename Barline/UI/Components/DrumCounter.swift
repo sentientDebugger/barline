@@ -20,8 +20,8 @@ struct DrumCounter: View {
     @Environment(\.omitsTempoEntryField) private var omitsField
     @FocusState private var focused: Bool
     @State private var text = ""
-    /// True once the software keyboard has appeared for the current focus.
-    @State private var keyboardShown = false
+    /// Set by Done and Return so that ending entry clamps the typed value.
+    @State private var finishing = false
 
     init(bpm: Int, isEditing: Binding<Bool> = .constant(false),
          onLiveChange: @escaping (Int) -> Void, onCommit: @escaping (Int) -> Void) {
@@ -44,22 +44,15 @@ struct DrumCounter: View {
                 .accessibilityHidden(true)
         }
         .onChange(of: focused) { _, now in
-            keyboardShown = false
             if now { text = "" } else { commit() }
             if isEditing != now { isEditing = now }
         }
         .onChange(of: isEditing) { _, want in
             if focused != want { focused = want }
         }
-        // On iPad the docked keyboard's hide-keyboard key dismisses the keyboard without
-        // resigning the field, so a hide while focused ends editing and commits.
-        // `keyboardShown` stops this from firing for a hide that arrives before the
-        // keyboard has appeared.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            if focused { keyboardShown = true }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            if focused && keyboardShown { focused = false }
+        // A nudge, TAP, the knob or a recall while typing wins over the typed digits.
+        .onChange(of: bpm) { _, now in
+            if focused, Int(text) != now { text = "" }
         }
     }
 
@@ -96,7 +89,7 @@ struct DrumCounter: View {
             .tint(.clear)
             .multilineTextAlignment(.trailing)
             .submitLabel(.done)
-            .onSubmit { focused = false }
+            .onSubmit { finish() }
             .contentShape(Rectangle())
             .accessibilityLabel("Tempo entry")
             .accessibilityValue("\(bpm) BPM")
@@ -104,18 +97,27 @@ struct DrumCounter: View {
             .onChange(of: text) { _, new in
                 let digits = TempoInput.normalizedDigits(new)
                 if digits != new { text = digits; return }
-                if let v = Int(digits), (30...250).contains(v) { onLiveChange(v) }
+                if let v = Int(digits), TempoInput.range.contains(v) { onLiveChange(v) }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { focused = false }
+                    Button("Done") { finish() }
                 }
             }
     }
 
+    /// Done and Return end entry explicitly.
+    private func finish() {
+        finishing = true
+        focused = false
+    }
+
+    /// Any other end of focus (hide key, layout switch, focus moving elsewhere) must not
+    /// turn a partial entry like "1" into a clamped tempo, so only Done and Return clamp.
     private func commit() {
-        let v = TempoInput.committedBPM(text, fallback: bpm)
+        let v = TempoInput.entryBPM(text, current: bpm, explicit: finishing)
+        finishing = false
         text = ""
         onCommit(v)
     }

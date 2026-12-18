@@ -24,6 +24,7 @@ nonisolated struct EngineParameters: Equatable, Sendable {
 
 nonisolated struct BeatEvent: Equatable, Sendable {
     var beatIndex: Int            // 0 = downbeat
+    var count: Int                // beats since the engine started; its parity sets the needle direction
     var hostTime: TimeInterval    // CACurrentMediaTime() timebase, latency-compensated
     var duration: TimeInterval    // seconds per beat at the time it fired
 }

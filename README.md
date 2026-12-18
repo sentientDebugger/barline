@@ -5,16 +5,14 @@ eighths, triplets and sixteenths each have their own level, so you can blend
 subdivisions under the beat (quiet triplets under quarter notes, for example)
 instead of picking one.
 
-> **Status: early.** The audio engine and model are complete and tested. The
-> instrument-panel interface is being built; until then the app shows a plain
-> placeholder screen with every control.
-
 ## Features
 
 - 30–250 BPM by nudges (±1, ±10), tap tempo, or typed entry
 - 1–9 beats per bar, with an optional accent on the downbeat
 - Separate levels for accent, beat, 8th, triplet and 16th, plus master
 - 8 memory slots for tempo, beats, accent and levels
+- Hardware-keyboard shortcuts on iPad: Space start/stop, ↑↓ ±1 BPM, ←→ ±10,
+  T tap, A accent, M mute, W write, 1–8 memory, Esc cancel
 - Sample-accurate timing: the renderer counts in samples, and tests check
   onset positions over 10 simulated minutes for zero drift
 - Keeps playing when the screen locks or the app is in the background, and
@@ -68,7 +66,7 @@ your commits.
 |---|---|
 | `Barline/Audio/` | Real-time engine: click pattern, sample-counting renderer, lock-free beat queue, `AVAudioEngine` and session handling, click synthesis |
 | `Barline/Model/` | `MetronomeModel` (observable state and intents), persistence, tap tempo, beat-indicator timing, tempo entry |
-| `Barline/UI/` | SwiftUI views (currently the placeholder) |
+| `Barline/UI/` | The panel UI: theme, components (meter, knobs, keys, drum counter), compact and wide layouts, About sheet |
 | `BarlineTests/` | Swift Testing suites for the renderer, model and helpers |
 | `Config/` | Signing settings template |
 | `scripts/` | `make-icon.swift`, which draws the app icon |

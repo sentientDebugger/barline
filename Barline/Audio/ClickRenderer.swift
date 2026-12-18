@@ -31,6 +31,8 @@ nonisolated final class ClickRenderer: @unchecked Sendable {
     /// Frames (fractional) from the current render position to the next tick.
     private var countdown: Double = 0
     private var tickCounter = 0
+    /// Beats fired since this renderer was created; a bar reset does not clear it.
+    private var beatCount = 0
     private var lastToken: Int
     private var lastGain: Float = 0
     private var hasGain = false
@@ -121,9 +123,10 @@ nonisolated final class ClickRenderer: @unchecked Sendable {
         }
         let beatSeconds = 60.0 / Double(bpm)
         if tick == 0 {
-            events.push(BeatEvent(beatIndex: beatIndex,
+            events.push(BeatEvent(beatIndex: beatIndex, count: beatCount,
                                   hostTime: hostTime + Double(frame) / sampleRate + outputLatency,
                                   duration: beatSeconds))
+            beatCount &+= 1
         }
         countdown += beatSeconds / Double(ClickPattern.ticksPerBeat) * sampleRate
         tickCounter = (tickCounter + 1) % ticksPerBar

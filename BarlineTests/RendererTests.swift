@@ -148,6 +148,18 @@ struct RendererTimingTests {
         }
     }
 
+    @Test func beatCountIncreasesByOnePerBeatAcrossBarsAndResets() {
+        let h = RenderHarness(params: params(bpm: 120, beats: 3, token: 0))
+        h.run(frames: 24_000 * 4 + 100)                        // beats 0...4: crosses a bar line
+        h.box.write(params(bpm: 120, beats: 3, token: 1))      // bar reset
+        h.run(frames: 24_000 * 3)
+        var events: [BeatEvent] = []
+        while let e = h.renderer.events.pop() { events.append(e) }
+        #expect(events.count >= 7)
+        for (i, e) in events.enumerated() { #expect(e.count == i) }
+        #expect(events[0].beatIndex == 0 && events[3].beatIndex == 0)
+    }
+
     @Test func voicePoolStealsOldest() {
         // A long sample at a fast tempo with all subdivisions overlaps > 16 voices.
         let lv = Levels(accent: 1, beat: 1, eighth: 1, triplet: 1, sixteenth: 1, master: 1)

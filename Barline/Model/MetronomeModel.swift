@@ -212,8 +212,8 @@ final class MetronomeModel {
         let duration = hintDuration
         hintTask = Task { [weak self] in
             try? await Task.sleep(for: duration)
-            guard !Task.isCancelled, let self, !self.writeArmed else { return }
-            self.memoryHint = ""
+            guard !Task.isCancelled, let self else { return }
+            self.memoryHint = self.writeArmed ? Self.armedHint : ""
         }
     }
 

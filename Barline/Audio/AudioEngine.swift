@@ -197,9 +197,13 @@ final class AudioEngine: MetronomeEngine {
     private func handleRouteChange(reasonRaw: UInt?) {
         guard isRunning else { return }
         latency.value = AVAudioSession.sharedInstance().outputLatency
-        guard let reasonRaw,
-              AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable else { return }
-        systemStop(.routeChange)
+        if let reasonRaw, AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable {
+            systemStop(.routeChange)
+            return
+        }
+        // Headphones connected without a rebuild would leave this stale, and unplugging them
+        // would then rebuild onto the speaker instead of stopping.
+        outputWasExternal = Self.currentOutputIsExternal()
     }
 
     private func handleMediaServicesReset() {

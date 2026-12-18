@@ -147,10 +147,16 @@ struct DeviceView: View {
         guard rootFocused, !isEditingTempo else { return .ignored }
         guard !press.modifiers.contains(.command), !press.modifiers.contains(.control) else { return .ignored }
         let fresh = press.phase == .down
+        // While About is open, Escape closes it and every other key is left alone.
+        if showAbout {
+            guard press.key == .escape else { return .ignored }
+            if fresh { showAbout = false }
+            return .handled
+        }
         switch press.key {
         case .escape:
             guard fresh else { return .handled }
-            if showAbout { showAbout = false } else { model.cancelWrite() }
+            model.cancelWrite()
             return .handled
         case .upArrow: model.nudge(1); return .handled
         case .downArrow: model.nudge(-1); return .handled

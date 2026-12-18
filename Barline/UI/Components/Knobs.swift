@@ -9,15 +9,14 @@ struct TempoKnob: View {
     let onStep: (Int) -> Void
 
     @Environment(\.unitScale) private var u
-    @State private var lastPointer: Double?
-    @State private var accum: Double = 0
-    @State private var virtualBPM: Int?
+    @State private var knobDrag = TempoKnobDrag()
     @State private var stepCount = 0
 
-    static let range = 30...250
+    static let range = TempoInput.range
     private static let designWidth: CGFloat = 140
     private static let designHeight: CGFloat = 146
-    private static let degreesPerBPM: Double = 4
+    /// Touches this close to the centre (design points) change nothing.
+    private static let deadZone: CGFloat = 18
 
     /// Pointer angle from straight up for a tempo.
     static func pointerDegrees(for bpm: Int) -> Double {
@@ -84,38 +83,70 @@ struct TempoKnob: View {
     private func drag(center c: CGPoint) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                func pointerAngle(_ p: CGPoint) -> Double {
-                    atan2(Double(p.y - c.y), Double(p.x - c.x)) * 180 / .pi
-                }
-                guard let last = lastPointer else {
-                    lastPointer = pointerAngle(value.startLocation)
-                    virtualBPM = bpm
-                    accum = 0
-                    return
-                }
-                let a = pointerAngle(value.location)
-                var d = a - last
-                if d > 180 { d -= 360 }
-                if d < -180 { d += 360 }
-                lastPointer = a
-                accum += d
-                while abs(accum) >= Self.degreesPerBPM {
-                    let step = accum > 0 ? 1 : -1
-                    accum -= Double(step) * Self.degreesPerBPM
-                    let current = virtualBPM ?? bpm
-                    let next = min(Self.range.upperBound, max(Self.range.lowerBound, current + step))
-                    guard next != current else { continue }
-                    virtualBPM = next
+                let steps = knobDrag.steps(at: value.location, start: value.startLocation, center: c,
+                                           deadZone: Self.deadZone * scale, bpm: bpm, range: Self.range)
+                for step in steps {
                     stepCount += 1
                     onStep(step)
                 }
             }
-            .onEnded { _ in
-                lastPointer = nil
-                virtualBPM = nil
-                accum = 0
-            }
+            .onEnded { _ in knobDrag.end() }
     }
+}
+
+/// Turns finger positions around the knob's centre into BPM steps: one step per
+/// 4 degrees of rotation. Pure, so it can be tested without a gesture.
+struct TempoKnobDrag {
+    static let degreesPerBPM: Double = 4
+
+    private var origin: CGPoint?
+    private var lastAngle: Double?
+    private var accum: Double = 0
+    private var virtualBPM: Int?
+
+    /// The steps (+1 or -1) to apply for a touch at `point`. `start` is the gesture's
+    /// start location: a different one means a new gesture, so the state starts over.
+    /// Points inside `deadZone` of `center` change nothing, and leaving it re-seeds the
+    /// angle from the point where the finger came out, keeping the running BPM and the
+    /// remainder.
+    mutating func steps(at point: CGPoint, start: CGPoint, center: CGPoint, deadZone: CGFloat,
+                        bpm: Int, range: ClosedRange<Int>) -> [Int] {
+        if origin != start {
+            origin = start
+            lastAngle = nil
+            accum = 0
+            virtualBPM = bpm
+        }
+        let dx = point.x - center.x, dy = point.y - center.y
+        if (dx * dx + dy * dy).squareRoot() < deadZone {
+            lastAngle = nil
+            return []
+        }
+        let angle = atan2(Double(dy), Double(dx)) * 180 / .pi
+        guard let last = lastAngle else {
+            lastAngle = angle
+            return []
+        }
+        var d = angle - last
+        if d > 180 { d -= 360 }
+        if d < -180 { d += 360 }
+        lastAngle = angle
+        accum += d
+        var out: [Int] = []
+        while abs(accum) >= Self.degreesPerBPM {
+            let step = accum > 0 ? 1 : -1
+            accum -= Double(step) * Self.degreesPerBPM
+            let current = virtualBPM ?? bpm
+            let next = min(range.upperBound, max(range.lowerBound, current + step))
+            guard next != current else { continue }
+            virtualBPM = next
+            out.append(step)
+        }
+        return out
+    }
+
+    /// Forget the gesture (called when it ends).
+    mutating func end() { self = TempoKnobDrag() }
 }
 
 /// A small level knob with a caption. Vertical drag (150 pt for the full
@@ -132,6 +163,7 @@ struct LevelKnob: View {
 
     @Environment(\.unitScale) private var u
     @State private var dragStart: Double?
+    @State private var dragOrigin: CGPoint?
     @State private var detent = 0
 
     static let dragLength: CGFloat = 150
@@ -207,8 +239,12 @@ struct LevelKnob: View {
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { g in
+                // A new start location means a new gesture, even if the last one never ended.
+                if g.startLocation != dragOrigin || dragStart == nil {
+                    dragOrigin = g.startLocation
+                    dragStart = clamped
+                }
                 let start = dragStart ?? clamped
-                dragStart = start
                 let proposed = start - Double(g.translation.height / (Self.dragLength * u))
                 let next = min(1, max(0, proposed))
                 guard next != clamped else { return }
@@ -216,7 +252,7 @@ struct LevelKnob: View {
                 if stop != detent { detent = stop }
                 onChange(next)
             }
-            .onEnded { _ in dragStart = nil }
+            .onEnded { _ in dragStart = nil; dragOrigin = nil }
     }
 }
 
