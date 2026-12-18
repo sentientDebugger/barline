@@ -20,6 +20,11 @@ instead of picking one.
 - Restores your last setup on launch
 - Collects no data: no accounts, analytics or network access
 
+## Known limits
+
+- A phone call or a similar interruption stops playback, and it does not
+  resume by itself. Press Start again.
+
 ## Requirements
 
 - Xcode 27.3 or later
