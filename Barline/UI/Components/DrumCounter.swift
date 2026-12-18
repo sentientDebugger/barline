@@ -20,6 +20,8 @@ struct DrumCounter: View {
     @Environment(\.omitsTempoEntryField) private var omitsField
     @FocusState private var focused: Bool
     @State private var text = ""
+    /// True once the software keyboard has appeared for the current focus.
+    @State private var keyboardShown = false
 
     init(bpm: Int, isEditing: Binding<Bool> = .constant(false),
          onLiveChange: @escaping (Int) -> Void, onCommit: @escaping (Int) -> Void) {
@@ -42,12 +44,31 @@ struct DrumCounter: View {
                 .accessibilityHidden(true)
         }
         .onChange(of: focused) { _, now in
+            keyboardShown = false
             if now { text = "" } else { commit() }
             if isEditing != now { isEditing = now }
         }
         .onChange(of: isEditing) { _, want in
             if focused != want { focused = want }
         }
+        // On iPad the docked keyboard's hide-keyboard key dismisses the keyboard without
+        // resigning the field, so a hide while focused ends editing and commits.
+        // `keyboardShown` stops this from firing for a hide that arrives before the
+        // keyboard has appeared.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            if focused { keyboardShown = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            if focused && keyboardShown { focused = false }
+        }
+    }
+
+    /// iPad does not use `.numberPad`: its popover swallows the first tap outside it,
+    /// including a tap on Done, and posts no keyboard notifications. The docked
+    /// keyboard opens on its number layer; other characters are dropped by
+    /// `TempoInput.normalizedDigits`.
+    private static var keyboardType: UIKeyboardType {
+        UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
     }
 
     private var shown: String {
@@ -70,10 +91,12 @@ struct DrumCounter: View {
     private var entryField: some View {
         TextField("", text: $text)
             .focused($focused)
-            .keyboardType(.numberPad)
+            .keyboardType(Self.keyboardType)
             .foregroundStyle(.clear)
             .tint(.clear)
             .multilineTextAlignment(.trailing)
+            .submitLabel(.done)
+            .onSubmit { focused = false }
             .contentShape(Rectangle())
             .accessibilityLabel("Tempo entry")
             .accessibilityValue("\(bpm) BPM")
