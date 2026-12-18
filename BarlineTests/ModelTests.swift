@@ -2,45 +2,46 @@ import Testing
 import Foundation
 @testable import Barline
 
-struct PendulumClockTests {
+struct BeatClockTests {
     private func beat(_ i: Int, at t: Double = 100, dur: Double = 0.5) -> BeatEvent {
         BeatEvent(beatIndex: i, hostTime: t, duration: dur)
     }
 
-    @Test func noBeatIsOff() {
-        #expect(PendulumClock.state(beat: nil, now: 5) == .off)
+    @Test func noBeatIsRest() {
+        #expect(BeatClock.state(beat: nil, now: 5) == .rest)
     }
 
     @Test func evenBeatSweepsForward() {
-        #expect(PendulumClock.state(beat: beat(0), now: 100).bladeIndex == 0)
-        #expect(PendulumClock.state(beat: beat(2), now: 100.25).bladeIndex == 10)   // 0.5*21
+        #expect(BeatClock.state(beat: beat(0), now: 100).swing == 0)
+        #expect(BeatClock.state(beat: beat(2), now: 100.25).swing == 0.5)
+        #expect(BeatClock.state(beat: beat(2), now: 100.25).beatIndex == 2)
     }
 
     @Test func oddBeatSweepsBack() {
-        #expect(PendulumClock.state(beat: beat(1), now: 100).bladeIndex == 20)      // 1-0 = 1 -> 0.999? see clamp
-        #expect(PendulumClock.state(beat: beat(1), now: 100.25).bladeIndex == 10)
+        #expect(BeatClock.state(beat: beat(1), now: 100).swing == 1)
+        #expect(BeatClock.state(beat: beat(1), now: 100.25).swing == 0.5)
+        #expect(BeatClock.state(beat: beat(1), now: 100.5).swing == 0)
     }
 
     @Test func phaseClampsAndExpires() {
-        // phase 1.0 -> clamped to 0.999 -> blade 20 on even beats
-        #expect(PendulumClock.state(beat: beat(0), now: 100.5).bladeIndex == 20)
-        #expect(PendulumClock.state(beat: beat(0), now: 100.6).bladeIndex == 20)    // phase 1.2
-        #expect(PendulumClock.state(beat: beat(0), now: 100.61).bladeIndex == nil)  // > 1.2
-        #expect(PendulumClock.state(beat: beat(0), now: 99.9).bladeIndex == nil)    // negative
+        #expect(BeatClock.state(beat: beat(0), now: 100.5).swing == 1)
+        #expect(BeatClock.state(beat: beat(0), now: 100.6).swing == 1)       // phase 1.2
+        #expect(BeatClock.state(beat: beat(0), now: 100.6).beatIndex == 0)
+        let late = BeatClock.state(beat: beat(0), now: 100.61)               // > 1.2
+        #expect(late.swing == nil && late.beatIndex == nil)
+        let early = BeatClock.state(beat: beat(0), now: 99.9)                // negative
+        #expect(early.swing == nil && early.beatIndex == nil && !early.flash)
     }
 
-    @Test func ledsLightBrieflyAndByBeatType() {
-        let down = PendulumClock.state(beat: beat(0), now: 100.05)
-        #expect(down.downbeatLED && !down.beatLED)
-        let other = PendulumClock.state(beat: beat(3), now: 100.05)
-        #expect(!other.downbeatLED && other.beatLED)
-        let late = PendulumClock.state(beat: beat(0), now: 100.1)
-        #expect(!late.downbeatLED && !late.beatLED)
-        // Short beat: LED window is duration / 2.
-        let fast = PendulumClock.state(beat: beat(0, dur: 0.1), now: 100.06)
-        #expect(!fast.downbeatLED)
-        let fastOn = PendulumClock.state(beat: beat(0, dur: 0.1), now: 100.04)
-        #expect(fastOn.downbeatLED)
+    @Test func flashLightsBrieflyOnEveryBeat() {
+        #expect(BeatClock.state(beat: beat(0), now: 100.05).flash)
+        #expect(BeatClock.state(beat: beat(3), now: 100.05).flash)
+        #expect(BeatClock.state(beat: beat(3), now: 100.05).beatIndex == 3)
+        #expect(!BeatClock.state(beat: beat(0), now: 100.1).flash)
+        #expect(!BeatClock.state(beat: beat(3), now: 100.1).flash)
+        // Short beat: flash window is duration / 2.
+        #expect(!BeatClock.state(beat: beat(0, dur: 0.1), now: 100.06).flash)
+        #expect(BeatClock.state(beat: beat(0, dur: 0.1), now: 100.04).flash)
     }
 }
 
@@ -272,17 +273,17 @@ struct MetronomeModelTests {
         m.toggleTransport(); #expect(!m.isRunning)
     }
 
-    @Test func pendulumOffWhenStoppedAndLiveWhenRunning() {
+    @Test func indicatorRestWhenStoppedAndLiveWhenRunning() {
         var now = 100.0
         let engine = PreviewEngine(clock: { now })
         let m = MetronomeModel(engine: engine, store: SettingsStore(defaults: makeDefaults()))
-        #expect(m.pendulum(at: now) == .off)
+        #expect(m.indicator(at: now) == .rest)
         m.start()
         now = 100.05
-        let s = m.pendulum(at: now)
-        #expect(s.downbeatLED && s.bladeIndex != nil)
+        let s = m.indicator(at: now)
+        #expect(s.flash && s.beatIndex == 0 && s.swing != nil)
         m.stop()
-        #expect(m.pendulum(at: now) == .off)
+        #expect(m.indicator(at: now) == .rest)
     }
 
     @Test func writeAndRecallFlow() async throws {
@@ -369,5 +370,37 @@ struct TempoInputTests {
         #expect(TempoInput.normalizedDigits("\u{00BD}5") == "5")
         #expect(TempoInput.normalizedDigits("2500") == "250")
         #expect(TempoInput.normalizedDigits("") == "")
+    }
+}
+
+struct DeviceFitTests {
+    @Test func narrowCompactWindowNeverOverflowsHorizontally() {
+        let r = DeviceView.fit(size: CGSize(width: 320, height: 700), wide: false, unitHeight: CompactLayout.referenceHeight)
+        #expect(r.scale <= 320 / CompactLayout.referenceWidth + 1e-9)
+    }
+
+    @Test func iPhone17eFitsAtScaleOneWithoutScrolling() {
+        let r = DeviceView.fit(size: CGSize(width: 390, height: 763), wide: false, unitHeight: CompactLayout.referenceHeight)
+        #expect(abs(r.scale - 1) < 0.02)
+        #expect(!r.scroll)
+    }
+
+    @Test func shortWindowScrollsAtTheFloor() {
+        let r = DeviceView.fit(size: CGSize(width: 390, height: 500), wide: false, unitHeight: 754)
+        #expect(r.scale == DeviceView.compactFloor && r.scroll)
+        let w = DeviceView.fit(size: CGSize(width: 1100, height: 300), wide: true, unitHeight: 744)
+        #expect(w.scale == DeviceView.wideFloor && w.scroll)
+    }
+
+    @Test func largeIPadIsCappedAtTwo() {
+        let r = DeviceView.fit(size: CGSize(width: 2600, height: 2000), wide: true, unitHeight: 744)
+        #expect(r.scale == 2 && !r.scroll)
+    }
+
+    @Test func layoutChoice() {
+        #expect(DeviceView.isWide(CGSize(width: 1133, height: 724)))
+        #expect(!DeviceView.isWide(CGSize(width: 1032, height: 1346)))
+        #expect(!DeviceView.isWide(CGSize(width: 744, height: 500)))
+        #expect(!DeviceView.isWide(CGSize(width: 390, height: 763)))
     }
 }

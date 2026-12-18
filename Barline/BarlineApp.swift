@@ -6,7 +6,7 @@ struct BarlineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PlaceholderView(model: model)
+            DeviceView(model: model)
                 #if DEBUG
                 .task {
                     // Debug-only: `-autostart` launches with the metronome running.

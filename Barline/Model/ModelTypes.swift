@@ -7,9 +7,9 @@ nonisolated struct Preset: Codable, Equatable, Sendable {
     var levels: Levels
 }
 
-nonisolated struct PendulumState: Equatable, Sendable {
-    var bladeIndex: Int?          // 0...20, nil = no blade lit
-    var downbeatLED: Bool         // LED A
-    var beatLED: Bool             // LED B
-    static let off = PendulumState(bladeIndex: nil, downbeatLED: false, beatLED: false)
+nonisolated struct BeatIndicator: Equatable, Sendable {
+    var swing: Double?    // 0...1 needle position across the scale (0 = left end); nil = at rest
+    var beatIndex: Int?   // beat within the bar now showing (0 = downbeat); nil when idle
+    var flash: Bool       // true for min(90 ms, half a beat) after the beat starts
+    static let rest = BeatIndicator(swing: nil, beatIndex: nil, flash: false)
 }

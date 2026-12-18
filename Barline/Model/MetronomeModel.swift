@@ -28,7 +28,7 @@ final class MetronomeModel {
     static let audioUnavailableHint = "Audio unavailable"
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "barline", category: "audio")
 
-    static let armedHint = "Pick a slot to store the current setup"
+    static let armedHint = "Pick a slot to store"
 
     init(engine: MetronomeEngine, store: SettingsStore, hintDuration: Duration = .milliseconds(1600)) {
         self.engine = engine
@@ -182,9 +182,9 @@ final class MetronomeModel {
 
     // MARK: Visuals
 
-    func pendulum(at now: TimeInterval) -> PendulumState {
-        guard isRunning else { return .off }
-        return PendulumClock.state(beat: engine.currentBeat(at: now), now: now)
+    func indicator(at now: TimeInterval) -> BeatIndicator {
+        guard isRunning else { return .rest }
+        return BeatClock.state(beat: engine.currentBeat(at: now), now: now)
     }
 
     // MARK: Internals
