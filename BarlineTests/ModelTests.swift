@@ -406,6 +406,14 @@ struct DeviceFitTests {
         #expect(r.scale == 2 && !r.scroll)
     }
 
+    @Test func legendShowsOnlyOnWideWithAKeyboard() {
+        #expect(DeviceView.showsLegend(size: CGSize(width: 1376, height: 1004), hasKeyboard: true))
+        #expect(DeviceView.showsLegend(size: CGSize(width: 1133, height: 724), hasKeyboard: true))
+        #expect(!DeviceView.showsLegend(size: CGSize(width: 1032, height: 1346), hasKeyboard: true))
+        #expect(!DeviceView.showsLegend(size: CGSize(width: 390, height: 763), hasKeyboard: true))
+        #expect(!DeviceView.showsLegend(size: CGSize(width: 1376, height: 1004), hasKeyboard: false))
+    }
+
     @Test func layoutChoice() {
         #expect(DeviceView.isWide(CGSize(width: 1133, height: 724)))
         #expect(!DeviceView.isWide(CGSize(width: 1032, height: 1346)))

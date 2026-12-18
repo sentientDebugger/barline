@@ -9,7 +9,7 @@ import Testing
 struct LayoutSnapshotTests {
     private let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? ""
 
-    private func snap(_ name: String, _ width: CGFloat, _ height: CGFloat, running: Bool = true,
+    private func snap(_ name: String, _ width: CGFloat, _ height: CGFloat, running: Bool = true, legend: Bool = false,
                       configure: (MetronomeModel) -> Void = { _ in }) throws {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let model = MetronomeModel.preview(running: running)
@@ -26,6 +26,7 @@ struct LayoutSnapshotTests {
             .background(Color.black)
             .environment(\.colorScheme, .dark)
             .environment(\.omitsTempoEntryField, true)
+            .environment(\.forcesKeyboardLegend, legend)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         let image = try #require(renderer.uiImage)
@@ -48,5 +49,12 @@ struct LayoutSnapshotTests {
     @Test func states() throws {
         try snap("iphone17e-stopped", 390, 763, running: false)
         try snap("iphone17e-hint", 390, 763, running: false) { $0.toggleWrite() }
+    }
+
+    @Test func keyboardLegend() throws {
+        try snap("ipad-13-landscape-1376x1004-legend", 1376, 1004, legend: true)
+        try snap("ipad-mini-landscape-1133x724-legend", 1133, 724, legend: true)
+        try snap("ipad-13-portrait-1032x1346-legend", 1032, 1346, legend: true)   // compact: no legend
+        try snap("ipad-13-landscape-1376x1004-legend-armed", 1376, 1004, legend: true) { $0.toggleWrite() }
     }
 }

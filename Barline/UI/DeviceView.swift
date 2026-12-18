@@ -1,6 +1,12 @@
 import GameController
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Shows the keyboard legend as if a hardware keyboard were connected.
+    /// Snapshot tests set it, because no simulator reports a hardware keyboard.
+    @Entry var forcesKeyboardLegend = false
+}
+
 /// Root view. Picks the wide or compact layout, fits it to the window with
 /// `unitScale`, and owns the About sheet, the hardware-keyboard handling and
 /// the idle timer.
@@ -14,6 +20,7 @@ struct DeviceView: View {
     @State private var wideUnitHeight = WideLayout.referenceHeight
     @State private var compactUnitHeight = CompactLayout.referenceHeight
     @FocusState private var rootFocused: Bool
+    @Environment(\.forcesKeyboardLegend) private var forcesLegend
 
     static let wideMinWidth: CGFloat = 1000
     static let maxScale: CGFloat = 2
@@ -26,7 +33,7 @@ struct DeviceView: View {
     var body: some View {
         GeometryReader { geo in
             let wide = Self.isWide(geo.size)
-            let showLegend = wide && hasKeyboard
+            let showLegend = Self.showsLegend(size: geo.size, hasKeyboard: hasKeyboard || forcesLegend)
             VStack(spacing: 0) {
                 fitted(in: CGSize(width: geo.size.width,
                                   height: geo.size.height - (showLegend ? Self.legendHeight : 0)),
@@ -62,6 +69,11 @@ struct DeviceView: View {
 
     static func isWide(_ size: CGSize) -> Bool {
         size.width >= wideMinWidth && size.width >= size.height
+    }
+
+    /// The legend appears only on the wide layout, and only with a hardware keyboard.
+    static func showsLegend(size: CGSize, hasKeyboard: Bool) -> Bool {
+        isWide(size) && hasKeyboard
     }
 
     /// Scale for the unit-based layout and whether it must scroll vertically.
