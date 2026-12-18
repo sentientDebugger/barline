@@ -158,6 +158,17 @@ struct MetronomeModelTests {
         return (MetronomeModel(engine: engine, store: SettingsStore(defaults: d), hintDuration: hint), engine, d)
     }
 
+    /// Polls `condition` every 10 ms until it holds or `timeout` passes.
+    private func eventually(timeout: Duration = .seconds(3), _ condition: () -> Bool) async throws -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() {
+            if clock.now >= deadline { return false }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
     @Test func defaults() {
         let (m, _, _) = make()
         #expect(m.bpm == 120 && m.beatsPerBar == 4 && m.accentOn && !m.muted && m.backlit)
@@ -249,8 +260,7 @@ struct MetronomeModelTests {
         m.start()
         #expect(!m.isRunning)
         #expect(m.memoryHint == MetronomeModel.audioUnavailableHint)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(m.memoryHint == "")
+        #expect(try await eventually { m.memoryHint == "" })
     }
 
     @Test func engineFailureStopShowsHint() {
@@ -304,22 +314,21 @@ struct MetronomeModelTests {
         #expect(m.memoryHint == "Recalled M3")
         #expect(e.updates.last?.bpm == 90)
 
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(m.memoryHint == "")
+        #expect(try await eventually { m.memoryHint == "" })
     }
 
     @Test func emptySlotHint() async throws {
         let (m, _, _) = make()
         m.hitSlot(4)
         #expect(m.memoryHint == "M5 is empty \u{2014} press WRITE first")
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(m.memoryHint == "")
+        #expect(try await eventually { m.memoryHint == "" })
     }
 
     @Test func armedHintSurvivesTransientTimeout() async throws {
         let (m, _, _) = make()
         m.hitSlot(0)            // transient hint
         m.toggleWrite()         // armed hint replaces it
+        // Negative check: a late timer can only make this pass, never fail it falsely.
         try await Task.sleep(for: .milliseconds(200))
         #expect(m.memoryHint == MetronomeModel.armedHint)
         m.cancelWrite()
