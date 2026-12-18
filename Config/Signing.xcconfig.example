@@ -1,0 +1,16 @@
+// Signing settings for device builds. Copy this file to Config/Signing.xcconfig
+// (git-ignored) and fill in your own values, then build with:
+//
+//   xcodebuild -project Barline.xcodeproj -scheme Barline \
+//     -xcconfig Config/Signing.xcconfig -destination 'id=<device id>' \
+//     -allowProvisioningUpdates build
+//
+// Simulator builds and tests need neither value.
+
+// Your Apple Developer team ID (Xcode > Settings > Accounts, or
+// developer.apple.com > Membership).
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// A reverse-DNS prefix you control. The app's bundle ID becomes
+// <prefix>.barline, and each team needs its own.
+BUNDLE_ID_PREFIX = com.example

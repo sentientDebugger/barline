@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcresult
+
+# Local signing settings (see Config/Signing.xcconfig.example)
+Config/Signing.xcconfig
+
+# Local notes and tooling
+.tmp/
+.claude/settings.local.json
+.claude/worktrees/

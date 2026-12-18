@@ -1,0 +1,373 @@
+import Testing
+import Foundation
+@testable import Barline
+
+struct PendulumClockTests {
+    private func beat(_ i: Int, at t: Double = 100, dur: Double = 0.5) -> BeatEvent {
+        BeatEvent(beatIndex: i, hostTime: t, duration: dur)
+    }
+
+    @Test func noBeatIsOff() {
+        #expect(PendulumClock.state(beat: nil, now: 5) == .off)
+    }
+
+    @Test func evenBeatSweepsForward() {
+        #expect(PendulumClock.state(beat: beat(0), now: 100).bladeIndex == 0)
+        #expect(PendulumClock.state(beat: beat(2), now: 100.25).bladeIndex == 10)   // 0.5*21
+    }
+
+    @Test func oddBeatSweepsBack() {
+        #expect(PendulumClock.state(beat: beat(1), now: 100).bladeIndex == 20)      // 1-0 = 1 -> 0.999? see clamp
+        #expect(PendulumClock.state(beat: beat(1), now: 100.25).bladeIndex == 10)
+    }
+
+    @Test func phaseClampsAndExpires() {
+        // phase 1.0 -> clamped to 0.999 -> blade 20 on even beats
+        #expect(PendulumClock.state(beat: beat(0), now: 100.5).bladeIndex == 20)
+        #expect(PendulumClock.state(beat: beat(0), now: 100.6).bladeIndex == 20)    // phase 1.2
+        #expect(PendulumClock.state(beat: beat(0), now: 100.61).bladeIndex == nil)  // > 1.2
+        #expect(PendulumClock.state(beat: beat(0), now: 99.9).bladeIndex == nil)    // negative
+    }
+
+    @Test func ledsLightBrieflyAndByBeatType() {
+        let down = PendulumClock.state(beat: beat(0), now: 100.05)
+        #expect(down.downbeatLED && !down.beatLED)
+        let other = PendulumClock.state(beat: beat(3), now: 100.05)
+        #expect(!other.downbeatLED && other.beatLED)
+        let late = PendulumClock.state(beat: beat(0), now: 100.1)
+        #expect(!late.downbeatLED && !late.beatLED)
+        // Short beat: LED window is duration / 2.
+        let fast = PendulumClock.state(beat: beat(0, dur: 0.1), now: 100.06)
+        #expect(!fast.downbeatLED)
+        let fastOn = PendulumClock.state(beat: beat(0, dur: 0.1), now: 100.04)
+        #expect(fastOn.downbeatLED)
+    }
+}
+
+struct TapTempoTests {
+    @Test func needsTwoTaps() {
+        var t = TapTempo()
+        #expect(t.tap(at: 0) == nil)
+        #expect(t.tap(at: 0.5) == 120)
+    }
+
+    @Test func averagesIntervals() {
+        var t = TapTempo()
+        _ = t.tap(at: 0)
+        _ = t.tap(at: 0.4)
+        let bpm = t.tap(at: 1.2)       // mean interval 0.6
+        #expect(abs((bpm ?? 0) - 100) < 1e-9)
+    }
+
+    @Test func oldTapsFallOutOfWindow() {
+        var t = TapTempo()
+        _ = t.tap(at: 0)
+        #expect(t.tap(at: 3.0) == nil)     // first tap expired
+        #expect(t.tap(at: 3.5) == 120)
+    }
+}
+
+/// Hands out throwaway UserDefaults suites and removes their persistent domains when the
+/// test instance goes away (Swift Testing creates one instance per test).
+final class SuiteCleaner: @unchecked Sendable {
+    private var names: [String] = []
+
+    func makeDefaults() -> UserDefaults {
+        let name = "barline.tests.\(UUID().uuidString)"
+        names.append(name)
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    deinit {
+        for name in names { UserDefaults.standard.removePersistentDomain(forName: name) }
+    }
+}
+
+struct SettingsStoreTests {
+    private let cleaner = SuiteCleaner()
+    private func makeDefaults() -> UserDefaults { cleaner.makeDefaults() }
+
+    @Test func presetsRoundTrip() {
+        let store = SettingsStore(defaults: makeDefaults())
+        var slots = [Preset?](repeating: nil, count: 8)
+        slots[2] = Preset(bpm: 90, beats: 3, accent: false, levels: Levels(accent: 0.5, beat: 0.4, eighth: 0.3, triplet: 0.2, sixteenth: 0.1, master: 0.9))
+        slots[7] = Preset(bpm: 200, beats: 9, accent: true, levels: Levels())
+        store.savePresets(slots)
+        #expect(store.loadPresets() == slots)
+    }
+
+    @Test func emptyStoreGivesEightEmptySlots() {
+        let store = SettingsStore(defaults: makeDefaults())
+        #expect(store.loadPresets().count == 8)
+        #expect(store.loadPresets().allSatisfy { $0 == nil })
+        #expect(store.loadLastSetup() == nil)
+    }
+
+    @Test func garbageIsTolerated() {
+        let d = makeDefaults()
+        d.set(Data("not json".utf8), forKey: SettingsStore.slotsKey)
+        d.set(Data("{\"bpm\":1}".utf8), forKey: SettingsStore.lastSetupKey)
+        let store = SettingsStore(defaults: d)
+        #expect(store.loadPresets().count == 8)
+        #expect(store.loadPresets().allSatisfy { $0 == nil })
+        #expect(store.loadLastSetup() == nil)
+        d.set("a string", forKey: SettingsStore.slotsKey)
+        #expect(store.loadPresets().allSatisfy { $0 == nil })
+    }
+
+    @Test func shortAndPartiallyBadArraysArePadded() throws {
+        let d = makeDefaults()
+        let good = Preset(bpm: 100, beats: 4, accent: true, levels: Levels())
+        let goodJSON = String(decoding: try JSONEncoder().encode(good), as: UTF8.self)
+        d.set(Data("[null, 5, \(goodJSON)]".utf8), forKey: SettingsStore.slotsKey)
+        let loaded = SettingsStore(defaults: d).loadPresets()
+        #expect(loaded.count == 8)
+        #expect(loaded[0] == nil && loaded[1] == nil)
+        #expect(loaded[2] == good)
+        #expect(loaded[3...].allSatisfy { $0 == nil })
+    }
+
+    @Test func tooLongArrayIsTruncated() throws {
+        let d = makeDefaults()
+        let good = Preset(bpm: 100, beats: 4, accent: true, levels: Levels())
+        let all = [Preset?](repeating: good, count: 12)
+        d.set(try JSONEncoder().encode(all), forKey: SettingsStore.slotsKey)
+        #expect(SettingsStore(defaults: d).loadPresets().count == 8)
+    }
+
+    @Test func lastSetupRoundTrip() {
+        let store = SettingsStore(defaults: makeDefaults())
+        let s = LastSetup(bpm: 77, beats: 5, accent: false, levels: Levels(master: 0.3), backlit: false)
+        store.saveLastSetup(s)
+        #expect(store.loadLastSetup() == s)
+    }
+}
+
+@MainActor
+struct MetronomeModelTests {
+    private let cleaner = SuiteCleaner()
+    private func makeDefaults() -> UserDefaults { cleaner.makeDefaults() }
+
+    private func make(defaults: UserDefaults? = nil, hint: Duration = .milliseconds(40))
+        -> (MetronomeModel, PreviewEngine, UserDefaults) {
+        let d = defaults ?? makeDefaults()
+        let engine = PreviewEngine()
+        return (MetronomeModel(engine: engine, store: SettingsStore(defaults: d), hintDuration: hint), engine, d)
+    }
+
+    @Test func defaults() {
+        let (m, _, _) = make()
+        #expect(m.bpm == 120 && m.beatsPerBar == 4 && m.accentOn && !m.muted && m.backlit)
+        #expect(m.levels == Levels())
+        #expect(m.presets.count == 8 && !m.isRunning && !m.writeArmed && m.memoryHint == "")
+    }
+
+    @Test func bpmClampsAndNudges() {
+        let (m, _, _) = make()
+        m.setBPM(5); #expect(m.bpm == 30)
+        m.setBPM(999); #expect(m.bpm == 250)
+        m.setBPM(100); m.nudge(1); #expect(m.bpm == 101)
+        m.nudge(-10); #expect(m.bpm == 91)
+        m.nudge(-100); #expect(m.bpm == 30)
+        m.nudge(1000); #expect(m.bpm == 250)
+    }
+
+    @Test func beatsClampAndBumpToken() {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: -10); #expect(m.beatsPerBar == 1)
+        m.changeBeats(by: 100); #expect(m.beatsPerBar == 9)
+        #expect(e.updates.count == 2)
+        #expect(e.updates[0].barResetToken != e.updates[1].barResetToken)
+        #expect(e.updates[0].barResetToken != 0)
+    }
+
+    @Test func resetRestoresDefaultsButNotBacklight() {
+        let (m, _, _) = make()
+        m.setBPM(200); m.changeBeats(by: 3); m.toggleAccent(); m.toggleMute(); m.toggleLight()
+        m.setLevel(0.5, for: .eighth); m.setLevel(0.1, for: .master)
+        m.reset()
+        #expect(m.bpm == 120 && m.beatsPerBar == 4 && m.accentOn && !m.muted)
+        #expect(m.levels == Levels())
+        #expect(m.backlit == false)
+    }
+
+    @Test func subdivisionNames() {
+        let (m, _, _) = make()
+        #expect(m.subdivisionName == "OFF")
+        m.setLevel(0.5, for: .eighth); #expect(m.subdivisionName == "8TH")
+        m.setLevel(0, for: .eighth); m.setLevel(0.5, for: .triplet); #expect(m.subdivisionName == "TRIP")
+        m.setLevel(0, for: .triplet); m.setLevel(0.5, for: .sixteenth); #expect(m.subdivisionName == "16TH")
+        m.setLevel(0.5, for: .eighth); #expect(m.subdivisionName == "MIX")
+    }
+
+    @Test func levelsClampToUnitRange() {
+        let (m, _, _) = make()
+        m.setLevel(2, for: .accent); #expect(m.levels.accent == 1)
+        m.setLevel(-1, for: .beat); #expect(m.levels.beat == 0)
+    }
+
+    @Test func tapTempoSetsBPM() {
+        let (m, _, _) = make()
+        m.tap(at: 10); #expect(m.bpm == 120)
+        m.tap(at: 10.5); #expect(m.bpm == 120)
+        m.tap(at: 11.0); #expect(m.bpm == 120)
+        m.tap(at: 12.0); #expect(m.bpm == 90)     // mean 2.0/3 -> 90
+        let (n, _, _) = make()
+        n.tap(at: 0); n.tap(at: 0.1); #expect(n.bpm == 250)
+    }
+
+    @Test func updatesFlowToEngineOnlyWhenRunning() {
+        let (m, e, _) = make()
+        m.setBPM(140)
+        #expect(e.updates.isEmpty)
+        m.start()
+        #expect(e.isRunning && m.isRunning && e.parameters?.bpm == 140)
+        m.nudge(1)
+        m.toggleMute()
+        #expect(e.updates.count == 2)
+        #expect(e.updates.last?.bpm == 141 && e.updates.last?.muted == true)
+        m.stop()
+        #expect(!e.isRunning && !m.isRunning)
+    }
+
+    @Test func startFailureStaysStopped() {
+        struct Boom: Error {}
+        let (m, e, _) = make()
+        e.startError = Boom()
+        m.start()
+        #expect(!m.isRunning)
+    }
+
+    @Test func startFailureShowsTransientHint() async throws {
+        struct Boom: Error {}
+        let (m, e, _) = make()
+        e.startError = Boom()
+        m.start()
+        #expect(!m.isRunning)
+        #expect(m.memoryHint == MetronomeModel.audioUnavailableHint)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(m.memoryHint == "")
+    }
+
+    @Test func engineFailureStopShowsHint() {
+        let (m, e, _) = make()
+        m.start()
+        e.simulateStop(.failure)
+        #expect(!m.isRunning && m.memoryHint == MetronomeModel.audioUnavailableHint)
+    }
+
+    @Test func engineStopCallbackStopsModel() {
+        let (m, e, _) = make()
+        m.start()
+        e.simulateStop(.interruption)
+        #expect(!m.isRunning)
+    }
+
+    @Test func transportToggles() {
+        let (m, _, _) = make()
+        m.toggleTransport(); #expect(m.isRunning)
+        m.toggleTransport(); #expect(!m.isRunning)
+    }
+
+    @Test func pendulumOffWhenStoppedAndLiveWhenRunning() {
+        var now = 100.0
+        let engine = PreviewEngine(clock: { now })
+        let m = MetronomeModel(engine: engine, store: SettingsStore(defaults: makeDefaults()))
+        #expect(m.pendulum(at: now) == .off)
+        m.start()
+        now = 100.05
+        let s = m.pendulum(at: now)
+        #expect(s.downbeatLED && s.bladeIndex != nil)
+        m.stop()
+        #expect(m.pendulum(at: now) == .off)
+    }
+
+    @Test func writeAndRecallFlow() async throws {
+        let (m, e, _) = make()
+        m.setBPM(90); m.changeBeats(by: -1); m.toggleAccent(); m.setLevel(0.4, for: .triplet)
+        m.toggleWrite()
+        #expect(m.writeArmed && m.memoryHint == MetronomeModel.armedHint)
+        m.hitSlot(2)
+        #expect(!m.writeArmed && m.memoryHint == "Stored to M3")
+        #expect(m.presets[2] == Preset(bpm: 90, beats: 3, accent: false, levels: m.levels))
+
+        m.reset()
+        m.toggleMute()
+        m.start()
+        m.hitSlot(2)
+        #expect(m.bpm == 90 && m.beatsPerBar == 3 && !m.accentOn && m.levels.triplet == 0.4)
+        #expect(m.muted)      // recall leaves mute alone
+        #expect(m.memoryHint == "Recalled M3")
+        #expect(e.updates.last?.bpm == 90)
+
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(m.memoryHint == "")
+    }
+
+    @Test func emptySlotHint() async throws {
+        let (m, _, _) = make()
+        m.hitSlot(4)
+        #expect(m.memoryHint == "M5 is empty \u{2014} press WRITE first")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(m.memoryHint == "")
+    }
+
+    @Test func armedHintSurvivesTransientTimeout() async throws {
+        let (m, _, _) = make()
+        m.hitSlot(0)            // transient hint
+        m.toggleWrite()         // armed hint replaces it
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(m.memoryHint == MetronomeModel.armedHint)
+        m.cancelWrite()
+        #expect(m.memoryHint == "" && !m.writeArmed)
+        m.cancelWrite()          // no-op
+    }
+
+    @Test func recallBumpsBarResetAndClampsBadPreset() {
+        let d = makeDefaults()
+        let store = SettingsStore(defaults: d)
+        var slots = [Preset?](repeating: nil, count: 8)
+        slots[0] = Preset(bpm: 999, beats: 42, accent: true, levels: Levels())
+        store.savePresets(slots)
+        let engine = PreviewEngine()
+        let m = MetronomeModel(engine: engine, store: store)
+        m.start()
+        m.hitSlot(0)
+        #expect(m.bpm == 250 && m.beatsPerBar == 9)
+        #expect(engine.updates.last?.barResetToken == 1)
+        m.hitSlot(99)            // out of range ignored
+    }
+
+    @Test func lastSetupRestoredButNotMuteOrRunning() {
+        let d = makeDefaults()
+        let (m, _, _) = make(defaults: d)
+        m.setBPM(77); m.changeBeats(by: 1); m.toggleAccent(); m.toggleLight(); m.toggleMute()
+        m.setLevel(0.3, for: .sixteenth)
+        m.start()
+        let (r, _, _) = make(defaults: d)
+        #expect(r.bpm == 77 && r.beatsPerBar == 5 && !r.accentOn && !r.backlit)
+        #expect(r.levels.sixteenth == 0.3)
+        #expect(!r.muted && !r.isRunning)
+    }
+
+    @Test func presetsPersistAcrossModels() {
+        let d = makeDefaults()
+        let (m, _, _) = make(defaults: d)
+        m.toggleWrite(); m.hitSlot(5)
+        let (r, _, _) = make(defaults: d)
+        #expect(r.presets[5] != nil && r.presets[0] == nil)
+    }
+}
+
+struct TempoInputTests {
+    @Test func normalizesDigits() {
+        #expect(TempoInput.normalizedDigits("\u{0661}\u{0662}\u{0660}") == "120")   // Arabic-Indic
+        #expect(TempoInput.normalizedDigits("12a3") == "123")
+        #expect(TempoInput.normalizedDigits("\u{00BD}5") == "5")
+        #expect(TempoInput.normalizedDigits("2500") == "250")
+        #expect(TempoInput.normalizedDigits("") == "")
+    }
+}
