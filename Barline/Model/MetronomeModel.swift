@@ -21,7 +21,14 @@ final class MetronomeModel {
     @ObservationIgnored private let engine: MetronomeEngine
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let hintDuration: Duration
+    @ObservationIgnored private let beatsSettleDelay: Duration
     @ObservationIgnored private var barResetToken = 0
+    /// The beat count the engine is given. It trails `beatsPerBar` while quick
+    /// changes settle, so the engine never sees a new count without a bar restart.
+    @ObservationIgnored private var engineBeats = 4
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    /// True when `beatsPerBar` changed again after the last bar restart.
+    @ObservationIgnored private var beatsPending = false
     @ObservationIgnored private var tapTempo = TapTempo()
     @ObservationIgnored private var hintTask: Task<Void, Never>?
 
@@ -29,11 +36,14 @@ final class MetronomeModel {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "barline", category: "audio")
 
     static let armedHint = "Pick a slot to store"
+    static let beatsRange = 1...50
 
-    init(engine: MetronomeEngine, store: SettingsStore, hintDuration: Duration = .milliseconds(1600)) {
+    init(engine: MetronomeEngine, store: SettingsStore, hintDuration: Duration = .milliseconds(1600),
+         beatsSettleDelay: Duration = .milliseconds(600)) {
         self.engine = engine
         self.store = store
         self.hintDuration = hintDuration
+        self.beatsSettleDelay = beatsSettleDelay
         presets = store.loadPresets()
         if let saved = store.loadLastSetup() {
             bpm = Self.clampBPM(saved.bpm)
@@ -42,9 +52,11 @@ final class MetronomeModel {
             levels = Self.clamped(saved.levels)
             backlit = saved.backlit
         }
+        engineBeats = beatsPerBar
         engine.onStop = { [weak self] reason in
             guard let self else { return }
             self.isRunning = false
+            self.cancelSettle()
             if reason == .failure {
                 Self.log.error("Audio engine stopped with a failure")
                 self.flashHint(Self.audioUnavailableHint)
@@ -79,10 +91,27 @@ final class MetronomeModel {
         setBPM(Self.clampBPM(raw))
     }
 
+    /// While running, the first change restarts the bar at once. Changes that
+    /// follow quickly (a held stepper) reach the engine together, with one more
+    /// restart, once they stop for `beatsSettleDelay`. That delay must outlast
+    /// the stepper's slowest repeat interval (0.5 s).
     func changeBeats(by delta: Int) {
-        beatsPerBar = Self.clampBeats(beatsPerBar + delta)
-        barResetToken &+= 1
-        changed()
+        let v = Self.clampBeats(beatsPerBar + delta)
+        guard v != beatsPerBar else { return }
+        beatsPerBar = v
+        guard isRunning else {
+            restartBar()
+            changed()
+            return
+        }
+        if settleTask == nil {
+            restartBar()
+            changed()
+        } else {
+            beatsPending = true
+            save()          // the engine hears about it once the changes settle
+        }
+        scheduleSettle()
     }
 
     // MARK: Levels and toggles
@@ -119,7 +148,7 @@ final class MetronomeModel {
     func reset() {
         bpm = 120
         beatsPerBar = 4
-        barResetToken &+= 1
+        restartBar()
         accentOn = true
         muted = false
         levels = Levels()
@@ -149,7 +178,7 @@ final class MetronomeModel {
             beatsPerBar = Self.clampBeats(p.beats)
             accentOn = p.accent
             levels = Self.clamped(p.levels)
-            barResetToken &+= 1
+            restartBar()
             changed()
             flashHint("Recalled M\(n)")
         } else {
@@ -161,6 +190,7 @@ final class MetronomeModel {
 
     func start() {
         guard !isRunning else { return }
+        cancelSettle()
         do {
             try engine.start(with: parameters)
             isRunning = true
@@ -174,6 +204,7 @@ final class MetronomeModel {
     func stop() {
         engine.stop()
         isRunning = false
+        cancelSettle()
     }
 
     func toggleTransport() {
@@ -190,14 +221,47 @@ final class MetronomeModel {
     // MARK: Internals
 
     private var parameters: EngineParameters {
-        EngineParameters(bpm: bpm, beatsPerBar: beatsPerBar, accentOn: accentOn,
+        EngineParameters(bpm: bpm, beatsPerBar: engineBeats, accentOn: accentOn,
                          muted: muted, levels: levels, barResetToken: barResetToken)
     }
 
-    private func changed() {
+    private func save() {
         store.saveLastSetup(LastSetup(bpm: bpm, beats: beatsPerBar, accent: accentOn,
                                       levels: levels, backlit: backlit))
+    }
+
+    private func changed() {
+        save()
         if isRunning { engine.update(parameters) }
+    }
+
+    /// Gives the engine the displayed beat count and restarts the bar, dropping
+    /// anything still waiting to settle. The caller sends the parameters.
+    private func restartBar() {
+        cancelSettle()
+        barResetToken &+= 1
+    }
+
+    /// Stops waiting; the engine gets the displayed count with the next parameters.
+    private func cancelSettle() {
+        settleTask?.cancel()
+        settleTask = nil
+        beatsPending = false
+        engineBeats = beatsPerBar
+    }
+
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        let delay = beatsSettleDelay
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            let pending = self.beatsPending
+            self.settleTask = nil
+            guard pending else { return }
+            self.restartBar()
+            if self.isRunning { self.engine.update(self.parameters) }
+        }
     }
 
     private func setWrite(_ on: Bool) {
@@ -219,7 +283,7 @@ final class MetronomeModel {
 
     private static func clampBPM(_ v: Int) -> Int { min(250, max(30, v)) }
     private static func clampBPM(_ v: Double) -> Int { Int(min(250, max(30, v.rounded()))) }
-    private static func clampBeats(_ v: Int) -> Int { min(9, max(1, v)) }
+    private static func clampBeats(_ v: Int) -> Int { min(beatsRange.upperBound, max(beatsRange.lowerBound, v)) }
     private static func clamped(_ l: Levels) -> Levels {
         func c(_ x: Double) -> Double { x.isNaN ? 0 : min(1, max(0, x)) }
         return Levels(accent: c(l.accent), beat: c(l.beat), eighth: c(l.eighth),

@@ -48,10 +48,12 @@ extension Levels {
 
 extension MetronomeModel {
     /// The meter's status line: the memory hint while there is one, otherwise
-    /// "4 BEATS · 8TH" (with "· ACCENT ON" when `includeAccent`).
-    func statusText(includeAccent: Bool) -> String {
+    /// "4 BEATS · 8TH" (with "· ACCENT ON" when `includeAccent`). A 0-based
+    /// `beat` within the bar counts it off: "1:4 BEATS".
+    func statusText(includeAccent: Bool, beat: Int? = nil) -> String {
         if !memoryHint.isEmpty { return memoryHint }
         var text = "\(beatsPerBar) \(beatsPerBar == 1 ? "BEAT" : "BEATS")"
+        if let beat, beat >= 0, beat < beatsPerBar { text = "\(beat + 1):" + text }
         if subdivisionName != "OFF" { text += " \u{00B7} \(subdivisionName)" }
         if includeAccent { text += " \u{00B7} ACCENT \(accentOn ? "ON" : "OFF")" }
         return text
@@ -114,22 +116,38 @@ struct LiveMeter: View {
             let k: CGFloat = wide ? 1.2 : 1
             MeterView(swing: reduceMotion ? nil : indicator.swing, lit: model.backlit,
                       faceHeight: wide ? 320 / k : 150) {
-                HStack {
-                    BeatLamps(count: model.beatsPerBar, current: indicator.beatIndex,
-                              flash: indicator.flash, accentOn: model.accentOn)
-                        .environment(\.unitScale, u * (wide ? 1.38 : 1))
-                    Spacer(minLength: 8 * u)
-                    CapLabel(model.statusText(includeAccent: wide), size: wide ? 12 : 11,
-                             color: Theme.labelMuted)
-                        .environment(\.unitScale, u * (wide ? 1 : 1))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                }
-                .padding(.horizontal, (wide ? 8 : 6) * u)
-                .frame(height: (wide ? 28 : 22) * u)
+                MeterStrip(model: model, indicator: indicator, wide: wide)
+                    .environment(\.unitScale, u)
             }
             .environment(\.unitScale, u * k)
         }
+    }
+}
+
+/// The beat lamps and status line under the meter face, for one indicator value.
+struct MeterStrip: View {
+    let model: MetronomeModel
+    let indicator: BeatIndicator
+    var wide = false
+
+    @Environment(\.unitScale) private var u
+
+    var body: some View {
+        HStack {
+            BeatLamps(count: model.beatsPerBar, current: indicator.beatIndex,
+                      flash: indicator.flash, accentOn: model.accentOn)
+                .environment(\.unitScale, u * (wide ? 1.38 : 1))
+            Spacer(minLength: 8 * u)
+            CapLabel(model.statusText(includeAccent: wide, beat: indicator.beatIndex), size: wide ? 12 : 11,
+                     color: Theme.labelMuted)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                // VoiceOver reads the steady line, not a label that changes every beat.
+                .accessibilityLabel(model.statusText(includeAccent: wide))
+        }
+        .padding(.horizontal, (wide ? 8 : 6) * u)
+        .frame(height: (wide ? 28 : 22) * u)
     }
 }
 

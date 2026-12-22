@@ -8,7 +8,8 @@ instead of picking one.
 ## Features
 
 - 30–250 BPM by nudges (±1, ±10), tap tempo, or typed entry
-- 1–9 beats per bar, with an optional accent on the downbeat
+- 1–50 beats per bar, with an optional accent on the downbeat and a running
+  beat count
 - Separate levels for accent, beat, 8th, triplet and 16th, plus master
 - 8 memory slots for tempo, beats, accent and levels
 - Hardware-keyboard shortcuts on iPad: Space start/stop, ↑↓ ±1 BPM, ←→ ±10,

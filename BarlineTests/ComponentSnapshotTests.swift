@@ -61,6 +61,50 @@ struct ComponentSnapshotTests {
         }
     }
 
+    @Test func longBarLamps() throws {
+        try snap("lamps-long", background: Theme.bezel) {
+            VStack(alignment: .leading, spacing: 12) {
+                BeatLamps(count: 10, current: nil, flash: false, accentOn: true)
+                BeatLamps(count: 10, current: 9, flash: true, accentOn: true)
+                ForEach([25, 50], id: \.self) { count in
+                    ForEach([0, 9, 10, count - 1], id: \.self) { beat in
+                        HStack {
+                            BeatLamps(count: count, current: beat, flash: false, accentOn: true)
+                            CapLabel("\(beat + 1) of \(count)", color: Theme.labelMuted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The meter strip as the phone and iPad layouts size it, at 1x.
+    @Test func meterStrips() throws {
+        let long = Levels(accent: 1, beat: 1, eighth: 0, triplet: 0, sixteenth: 0.5, master: 0.8)
+        for wide in [false, true] {
+            try snap(wide ? "meter-strip-ipad" : "meter-strip-iphone") {
+                VStack(spacing: 10) {
+                    // (beats, 0-based current beat); nil is the stopped text.
+                    let cases: [(Int, Int?)] = [(4, nil), (4, 0), (4, 3), (9, 8), (10, 9), (11, 10),
+                                                (25, 10), (50, nil), (50, 49)]
+                    ForEach(cases.indices, id: \.self) { i in
+                        let (beats, beat) = cases[i]
+                        let model = MetronomeModel(engine: PreviewEngine(),
+                                                   store: SettingsStore(defaults: SuiteCleaner().makeDefaults()))
+                        let _ = {
+                            model.changeBeats(by: beats - model.beatsPerBar)
+                            model.setLevel(long.sixteenth, for: .sixteenth)
+                        }()
+                        MeterStrip(model: model,
+                                   indicator: BeatIndicator(swing: nil, beatIndex: beat, flash: false), wide: wide)
+                            .frame(width: wide ? 580 : 334)
+                            .background(Theme.bezel)
+                    }
+                }
+            }
+        }
+    }
+
     @Test func knobAndCounter() throws {
         try snap("tempo-knob") {
             HStack(spacing: 12) {

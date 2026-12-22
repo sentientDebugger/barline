@@ -15,7 +15,7 @@ nonisolated enum Fader: Int, CaseIterable, Sendable {
 
 nonisolated struct EngineParameters: Equatable, Sendable {
     var bpm: Int                  // 30...250
-    var beatsPerBar: Int          // 1...9
+    var beatsPerBar: Int          // 1...50
     var accentOn: Bool
     var muted: Bool
     var levels: Levels

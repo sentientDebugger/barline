@@ -51,6 +51,16 @@ struct LayoutSnapshotTests {
         try snap("iphone17e-hint", 390, 763, running: false) { $0.toggleWrite() }
     }
 
+    @Test func fiftyBeats() throws {
+        for (name, width, height) in [("390x763", 390.0, 763.0), ("320x700", 320, 700), ("1376x1004", 1376, 1004)] {
+            try snap("fifty-beats-\(name)", width, height) {
+                $0.changeBeats(by: 46)
+                $0.setLevel(0, for: .eighth)
+                $0.setLevel(0.5, for: .sixteenth)
+            }
+        }
+    }
+
     @Test func keyboardLegend() throws {
         try snap("ipad-13-landscape-1376x1004-legend", 1376, 1004, legend: true)
         try snap("ipad-mini-landscape-1133x724-legend", 1133, 724, legend: true)

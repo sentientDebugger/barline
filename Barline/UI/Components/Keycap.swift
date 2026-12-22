@@ -157,7 +157,7 @@ private struct PlayTriangle: Shape {
 /// Dark well with - digit +.
 struct BeatsStepper: View {
     let beats: Int
-    var range: ClosedRange<Int> = 1...9
+    var range: ClosedRange<Int> = MetronomeModel.beatsRange
     var height: CGFloat = 44
     let onDecrement: () -> Void
     let onIncrement: () -> Void
@@ -194,6 +194,7 @@ struct BeatsStepper: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(name)
         .disabled(!enabled)
     }

@@ -49,8 +49,8 @@ struct ComponentGallery: View {
                 HStack(alignment: .top, spacing: 10) {
                     labeled("Beats") {
                         BeatsStepper(beats: beats,
-                                     onDecrement: { beats = max(1, beats - 1) },
-                                     onIncrement: { beats = min(9, beats + 1) })
+                                     onDecrement: { beats = max(MetronomeModel.beatsRange.lowerBound, beats - 1) },
+                                     onIncrement: { beats = min(MetronomeModel.beatsRange.upperBound, beats + 1) })
                     }
                     .frame(width: unit * 1.6)
                     labeled("Accent") { LampKey(title: "Accent", isOn: accentOn) { accentOn.toggle() } }

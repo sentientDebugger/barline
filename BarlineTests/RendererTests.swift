@@ -130,6 +130,20 @@ struct RendererTimingTests {
         #expect(o.map(\.value) == [0.5, 1, 1, 0.5, 1, 1, 0.5])
     }
 
+    @Test func fiftyBeatBarAccentsOnlyItsDownbeat() {
+        let h = RenderHarness(params: params(bpm: 250, beats: 50))
+        let beatFrames = 48_000 * 60 / 250
+        var events: [BeatEvent] = []
+        var onsets: [Float] = []
+        // Drain the event queue every beat so it cannot fill up.
+        for _ in 0..<51 {
+            h.run(frames: beatFrames) { chunk, _ in onsets += chunk.filter { $0 != 0 } }
+            while let e = h.renderer.events.pop() { events.append(e) }
+        }
+        #expect(events.map(\.beatIndex) == Array(0..<50) + [0])
+        #expect(onsets == [0.5] + Array(repeating: 1, count: 49) + [0.5])
+    }
+
     @Test func beatEventsHaveIndicesAndHostTimes() {
         let rate = 44_100.0
         let h = RenderHarness(sampleRate: rate, params: params(bpm: 100, beats: 3))

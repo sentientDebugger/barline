@@ -93,10 +93,25 @@ struct MeterFace: View {
     }
 }
 
-/// One lamp per beat of the bar. The current beat's lamp stays lit for the
-/// whole beat and glows brighter while `flash`. The downbeat lamp is red only
-/// when the accent is on.
+/// One lamp per beat of the bar, at most `maxLamps` in one row; longer bars
+/// wrap back to the first lamp. The current beat's lamp stays lit for the whole
+/// beat and glows brighter while `flash`. The first lamp is red only when the
+/// accent is on, and lights red only on the downbeat.
 struct BeatLamps: View {
+    static let maxLamps = 10
+
+    struct Lit: Equatable {
+        let lamp: Int
+        let red: Bool
+    }
+
+    /// The lamp lit for 0-based `beat` in a bar of `count` beats; nil for no
+    /// beat or one beyond the bar.
+    static func lit(beat: Int?, count: Int, accentOn: Bool) -> Lit? {
+        guard let beat, beat >= 0, beat < count else { return nil }
+        return Lit(lamp: beat % maxLamps, red: beat == 0 && accentOn)
+    }
+
     let count: Int
     let current: Int?
     let flash: Bool
@@ -107,17 +122,19 @@ struct BeatLamps: View {
     private var spacing: CGFloat { max(6, 18 - 2 * CGFloat(max(0, count - 4))) }
 
     var body: some View {
+        let lit = Self.lit(beat: current, count: count, accentOn: accentOn)
         HStack(spacing: spacing * u) {
-            ForEach(0..<max(1, min(9, count)), id: \.self) { i in
-                lamp(i)
+            ForEach(0..<max(1, min(Self.maxLamps, count)), id: \.self) { i in
+                lamp(i, lit: lit)
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func lamp(_ i: Int) -> some View {
-        let isLit = current == i
-        let red = i == 0 && accentOn
+    private func lamp(_ i: Int, lit: Lit?) -> some View {
+        let isLit = lit?.lamp == i
+        // Unlit, the first lamp keeps its downbeat red; lit, only the downbeat is red.
+        let red = isLit ? lit?.red == true : i == 0 && accentOn
         let size = 13 * u
         return Circle()
             .fill(fill(red: red, lit: isLit))
@@ -165,6 +182,8 @@ struct BeatLamps: View {
         BeatLamps(count: 4, current: 2, flash: false, accentOn: true)
         BeatLamps(count: 9, current: 0, flash: false, accentOn: false)
         BeatLamps(count: 9, current: 5, flash: true, accentOn: true)
+        BeatLamps(count: 25, current: 10, flash: false, accentOn: true)
+        BeatLamps(count: 50, current: 49, flash: true, accentOn: true)
     }
     .padding(24)
     .frame(maxWidth: .infinity, alignment: .leading)

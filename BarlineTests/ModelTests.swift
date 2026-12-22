@@ -168,11 +168,13 @@ struct MetronomeModelTests {
     private let cleaner = SuiteCleaner()
     private func makeDefaults() -> UserDefaults { cleaner.makeDefaults() }
 
-    private func make(defaults: UserDefaults? = nil, hint: Duration = .milliseconds(40))
+    private func make(defaults: UserDefaults? = nil, hint: Duration = .milliseconds(40),
+                      settle: Duration = .milliseconds(40))
         -> (MetronomeModel, PreviewEngine, UserDefaults) {
         let d = defaults ?? makeDefaults()
         let engine = PreviewEngine()
-        return (MetronomeModel(engine: engine, store: SettingsStore(defaults: d), hintDuration: hint), engine, d)
+        return (MetronomeModel(engine: engine, store: SettingsStore(defaults: d), hintDuration: hint,
+                               beatsSettleDelay: settle), engine, d)
     }
 
     /// Polls `condition` every 10 ms until it holds or `timeout` passes.
@@ -203,14 +205,144 @@ struct MetronomeModelTests {
         m.nudge(1000); #expect(m.bpm == 250)
     }
 
-    @Test func beatsClampAndBumpToken() {
+    @Test func beatsClampAndBumpToken() async throws {
         let (m, e, _) = make()
         m.start()
         m.changeBeats(by: -10); #expect(m.beatsPerBar == 1)
-        m.changeBeats(by: 100); #expect(m.beatsPerBar == 9)
+        m.changeBeats(by: 100); #expect(m.beatsPerBar == 50)
+        // The second change follows quickly, so it waits for the changes to settle.
+        #expect(try await eventually { e.updates.last?.beatsPerBar == 50 })
         #expect(e.updates.count == 2)
         #expect(e.updates[0].barResetToken != e.updates[1].barResetToken)
         #expect(e.updates[0].barResetToken != 0)
+    }
+
+    // MARK: Coalescing beat changes
+    //
+    // Calls made without an `await` cannot be interrupted by the settle task, so
+    // everything before the first suspension happens inside the settle window.
+
+    @Test func quickBeatChangesSettleIntoOneRestart() async throws {
+        let (m, e, d) = make()
+        m.start()
+        for _ in 0..<6 { m.changeBeats(by: 1) }
+        #expect(m.beatsPerBar == 10)
+        #expect(SettingsStore(defaults: d).loadLastSetup()?.beats == 10)
+        // Only the first change has reached the engine.
+        #expect(e.updates.map(\.beatsPerBar) == [5] && e.updates.map(\.barResetToken) == [1])
+        #expect(try await eventually { e.updates.last?.beatsPerBar == 10 })
+        #expect(e.updates.count == 2 && e.updates.last?.barResetToken == 2)
+    }
+
+    @Test func singleBeatChangeRestartsOnce() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: 1)
+        #expect(e.updates.map(\.beatsPerBar) == [5] && e.updates.map(\.barResetToken) == [1])
+        // Negative check: a late timer can only make this pass, never fail it falsely.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.count == 1)
+        // Once settled, the next change is immediate again.
+        m.changeBeats(by: 1)
+        #expect(e.updates.last?.beatsPerBar == 6 && e.updates.last?.barResetToken == 2)
+    }
+
+    @Test func otherIntentsDoNotLeakAnUnsettledCount() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: -1); m.changeBeats(by: -1)
+        m.setBPM(140); m.setLevel(0.5, for: .eighth); m.toggleAccent(); m.toggleMute(); m.toggleLight()
+        #expect(m.beatsPerBar == 2)
+        #expect(e.updates.allSatisfy { $0.beatsPerBar == 3 && $0.barResetToken == 1 })
+        #expect(e.updates.last?.bpm == 140)
+        #expect(try await eventually { e.updates.last?.beatsPerBar == 2 })
+        #expect(e.updates.last?.barResetToken == 2 && e.updates.last?.bpm == 140)
+    }
+
+    @Test func resetDropsAPendingBeatChange() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: 1); m.changeBeats(by: 1)
+        m.reset()
+        #expect(e.updates.last?.beatsPerBar == 4 && e.updates.last?.barResetToken == 2)
+        let count = e.updates.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.count == count)
+    }
+
+    @Test func recallDropsAPendingBeatChange() async throws {
+        let (m, e, _) = make()
+        m.toggleWrite(); m.hitSlot(0)          // stores 4 beats
+        m.start()
+        m.changeBeats(by: 1); m.changeBeats(by: 1)
+        m.hitSlot(0)
+        #expect(e.updates.last?.beatsPerBar == 4 && e.updates.last?.barResetToken == 2)
+        let count = e.updates.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.count == count)
+    }
+
+    @Test func stopThenStartUsesTheDisplayedCount() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: 1); m.changeBeats(by: 1)
+        m.stop()
+        m.start()
+        #expect(e.parameters?.beatsPerBar == 6)
+        let count = e.updates.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.count == count)
+    }
+
+    @Test func systemStopDropsAPendingBeatChange() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: 1); m.changeBeats(by: 1)
+        e.simulateStop(.interruption)
+        m.start()
+        #expect(e.parameters?.beatsPerBar == 6)
+        let count = e.updates.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.count == count)
+    }
+
+    @Test func stoppedBeatChangesApplyDirectly() {
+        let (m, e, _) = make(settle: .seconds(60))
+        m.changeBeats(by: 1); m.changeBeats(by: 1)
+        m.start()
+        #expect(e.parameters?.beatsPerBar == 6)
+    }
+
+    @Test func changeAtTheLimitDoesNotRestartTheBar() {
+        let (m, e, _) = make()
+        m.changeBeats(by: 100)
+        m.start()
+        let token = e.parameters?.barResetToken
+        m.changeBeats(by: 1)
+        #expect(m.beatsPerBar == 50 && e.updates.isEmpty)
+        m.changeBeats(by: -100)
+        #expect(e.updates.last?.barResetToken != token)
+        let count = e.updates.count
+        m.changeBeats(by: -1)
+        #expect(m.beatsPerBar == 1 && e.updates.count == count)
+    }
+
+    // MARK: Status text
+
+    @Test func statusTextCountsTheRunningBeat() {
+        let (m, _, _) = make()
+        m.setLevel(0.5, for: .eighth)
+        #expect(m.statusText(includeAccent: false) == "4 BEATS \u{00B7} 8TH")
+        #expect((0..<4).map { m.statusText(includeAccent: false, beat: $0) }
+            == (1...4).map { "\($0):4 BEATS \u{00B7} 8TH" })
+        // A beat beyond the bar (just after the count is lowered) is not counted.
+        #expect(m.statusText(includeAccent: false, beat: 4) == "4 BEATS \u{00B7} 8TH")
+        m.changeBeats(by: 21)
+        #expect(m.statusText(includeAccent: true, beat: 10) == "11:25 BEATS \u{00B7} 8TH \u{00B7} ACCENT ON")
+        m.changeBeats(by: -100)
+        #expect(m.statusText(includeAccent: false, beat: 0) == "1:1 BEAT \u{00B7} 8TH")
+        m.toggleWrite()
+        #expect(m.statusText(includeAccent: true, beat: 0) == MetronomeModel.armedHint)
     }
 
     @Test func resetRestoresDefaultsButNotBacklight() {
@@ -368,13 +500,13 @@ struct MetronomeModelTests {
         let d = makeDefaults()
         let store = SettingsStore(defaults: d)
         var slots = [Preset?](repeating: nil, count: 8)
-        slots[0] = Preset(bpm: 999, beats: 42, accent: true, levels: Levels())
+        slots[0] = Preset(bpm: 999, beats: 77, accent: true, levels: Levels())
         store.savePresets(slots)
         let engine = PreviewEngine()
         let m = MetronomeModel(engine: engine, store: store)
         m.start()
         m.hitSlot(0)
-        #expect(m.bpm == 250 && m.beatsPerBar == 9)
+        #expect(m.bpm == 250 && m.beatsPerBar == 50)
         #expect(engine.updates.last?.barResetToken == 1)
         m.hitSlot(99)            // out of range ignored
     }
@@ -397,6 +529,27 @@ struct MetronomeModelTests {
         m.toggleWrite(); m.hitSlot(5)
         let (r, _, _) = make(defaults: d)
         #expect(r.presets[5] != nil && r.presets[0] == nil)
+    }
+}
+
+@MainActor
+struct BeatLampTests {
+    @Test(arguments: [1, 4, 9, 10, 11, 25, 50])
+    func everyBeatLightsItsLamp(count: Int) {
+        for beat in 0..<count {
+            #expect(BeatLamps.lit(beat: beat, count: count, accentOn: true)
+                == BeatLamps.Lit(lamp: beat % 10, red: beat == 0))
+            #expect(BeatLamps.lit(beat: beat, count: count, accentOn: false)
+                == BeatLamps.Lit(lamp: beat % 10, red: false))
+        }
+        for beat in [nil, -1, count, count + 10] {
+            #expect(BeatLamps.lit(beat: beat, count: count, accentOn: true) == nil)
+        }
+    }
+
+    @Test func longBarsWrapWithoutASecondRedBeat() {
+        #expect(BeatLamps.lit(beat: 10, count: 25, accentOn: true) == BeatLamps.Lit(lamp: 0, red: false))
+        #expect(BeatLamps.lit(beat: 24, count: 25, accentOn: true) == BeatLamps.Lit(lamp: 4, red: false))
     }
 }
 
