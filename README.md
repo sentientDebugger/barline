@@ -5,6 +5,11 @@ eighths, triplets and sixteenths each have their own level, so you can blend
 subdivisions under the beat (quiet triplets under quarter notes, for example)
 instead of picking one.
 
+<p align="center">
+  <img src="docs/screenshots/ipad-landscape.png" width="573" alt="Barline on an iPad in landscape: a cream needle meter with four beat lamps and a running count at 2:4 beats, a tempo knob and drum counter at 120 BPM, level knobs, memory keys and a red Stop key on a green panel">
+  <img src="docs/screenshots/iphone.png" width="199" alt="Barline on an iPhone: the needle meter with beat lamps and a running count at 3:4 beats, a tempo knob and drum counter at 96 BPM, level knobs, memory keys and a red Stop key">
+</p>
+
 ## Features
 
 - 30–250 BPM by nudges (±1, ±10), tap tempo, or typed entry
