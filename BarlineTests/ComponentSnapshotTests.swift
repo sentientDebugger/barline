@@ -9,6 +9,7 @@ import Testing
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] != nil))
 struct ComponentSnapshotTests {
     private let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? ""
+    private let cleaner = SuiteCleaner()
 
     private func snap<V: View>(_ name: String, scale: CGFloat = 1, background: Color? = nil,
                                padding: CGFloat = 16, @ViewBuilder _ content: () -> V) throws {
@@ -90,7 +91,7 @@ struct ComponentSnapshotTests {
                     ForEach(cases.indices, id: \.self) { i in
                         let (beats, beat) = cases[i]
                         let model = MetronomeModel(engine: PreviewEngine(),
-                                                   store: SettingsStore(defaults: SuiteCleaner().makeDefaults()))
+                                                   store: SettingsStore(defaults: cleaner.makeDefaults()))
                         let _ = {
                             model.changeBeats(by: beats - model.beatsPerBar)
                             model.setLevel(long.sixteenth, for: .sixteenth)

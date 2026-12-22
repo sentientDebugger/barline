@@ -242,9 +242,20 @@ struct MetronomeModelTests {
         // Negative check: a late timer can only make this pass, never fail it falsely.
         try await Task.sleep(for: .milliseconds(200))
         #expect(e.updates.count == 1)
-        // Once settled, the next change is immediate again.
+        // A later change reaches the engine too, with its own restart.
         m.changeBeats(by: 1)
-        #expect(e.updates.last?.beatsPerBar == 6 && e.updates.last?.barResetToken == 2)
+        #expect(try await eventually { e.updates.last?.beatsPerBar == 6 && e.updates.last?.barResetToken == 2 })
+        #expect(e.updates.count == 2)
+    }
+
+    @Test func changesThatEndOnThePlayingCountDoNotRestartAgain() async throws {
+        let (m, e, _) = make()
+        m.start()
+        m.changeBeats(by: 1); m.changeBeats(by: 1); m.changeBeats(by: -1)
+        #expect(m.beatsPerBar == 5)
+        // Negative check: a late timer can only make this pass, never fail it falsely.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(e.updates.map(\.beatsPerBar) == [5] && e.updates.map(\.barResetToken) == [1])
     }
 
     @Test func otherIntentsDoNotLeakAnUnsettledCount() async throws {
@@ -343,6 +354,27 @@ struct MetronomeModelTests {
         #expect(m.statusText(includeAccent: false, beat: 0) == "1:1 BEAT \u{00B7} 8TH")
         m.toggleWrite()
         #expect(m.statusText(includeAccent: true, beat: 0) == MetronomeModel.armedHint)
+    }
+
+    @Test func statusTextKeepsCountingThePlayingBarWhileADecreaseSettles() async throws {
+        let (m, _, _) = make()
+        m.changeBeats(by: 46)
+        m.start()
+        m.changeBeats(by: -1)          // sent at once
+        m.changeBeats(by: -42)         // waits to settle
+        #expect(m.beatsPerBar == 7)
+        #expect(m.statusText(includeAccent: false, beat: 10) == "11:49 BEATS")
+        #expect(try await eventually { m.statusText(includeAccent: false, beat: 10) == "7 BEATS" })
+    }
+
+    @Test func statusTextKeepsCountingThePlayingBarWhileAnIncreaseSettles() async throws {
+        let (m, _, _) = make()
+        m.start()
+        m.changeBeats(by: 1)           // sent at once
+        m.changeBeats(by: 32)          // waits to settle
+        #expect(m.beatsPerBar == 37)
+        #expect(m.statusText(includeAccent: false, beat: 2) == "3:5 BEATS")
+        #expect(try await eventually { m.statusText(includeAccent: false, beat: 2) == "3:37 BEATS" })
     }
 
     @Test func resetRestoresDefaultsButNotBacklight() {

@@ -23,12 +23,11 @@ final class MetronomeModel {
     @ObservationIgnored private let hintDuration: Duration
     @ObservationIgnored private let beatsSettleDelay: Duration
     @ObservationIgnored private var barResetToken = 0
-    /// The beat count the engine is given. It trails `beatsPerBar` while quick
-    /// changes settle, so the engine never sees a new count without a bar restart.
-    @ObservationIgnored private var engineBeats = 4
+    /// The bar length the engine is playing. It trails `beatsPerBar` while quick
+    /// changes settle, so the engine never sees a new count without a bar restart,
+    /// and equals it when stopped.
+    private(set) var engineBeats = 4
     @ObservationIgnored private var settleTask: Task<Void, Never>?
-    /// True when `beatsPerBar` changed again after the last bar restart.
-    @ObservationIgnored private var beatsPending = false
     @ObservationIgnored private var tapTempo = TapTempo()
     @ObservationIgnored private var hintTask: Task<Void, Never>?
 
@@ -93,7 +92,8 @@ final class MetronomeModel {
 
     /// While running, the first change restarts the bar at once. Changes that
     /// follow quickly (a held stepper) reach the engine together, with one more
-    /// restart, once they stop for `beatsSettleDelay`. That delay must outlast
+    /// restart, once they stop for `beatsSettleDelay`; if they end on the count
+    /// the engine already has, the bar is left alone. That delay must outlast
     /// the stepper's slowest repeat interval (0.5 s).
     func changeBeats(by delta: Int) {
         let v = Self.clampBeats(beatsPerBar + delta)
@@ -108,7 +108,6 @@ final class MetronomeModel {
             restartBar()
             changed()
         } else {
-            beatsPending = true
             save()          // the engine hears about it once the changes settle
         }
         scheduleSettle()
@@ -246,7 +245,6 @@ final class MetronomeModel {
     private func cancelSettle() {
         settleTask?.cancel()
         settleTask = nil
-        beatsPending = false
         engineBeats = beatsPerBar
     }
 
@@ -256,9 +254,8 @@ final class MetronomeModel {
         settleTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
-            let pending = self.beatsPending
             self.settleTask = nil
-            guard pending else { return }
+            guard self.engineBeats != self.beatsPerBar else { return }
             self.restartBar()
             if self.isRunning { self.engine.update(self.parameters) }
         }

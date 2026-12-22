@@ -49,11 +49,12 @@ extension Levels {
 extension MetronomeModel {
     /// The meter's status line: the memory hint while there is one, otherwise
     /// "4 BEATS · 8TH" (with "· ACCENT ON" when `includeAccent`). A 0-based
-    /// `beat` within the bar counts it off: "1:4 BEATS".
+    /// `beat` within the bar counts it off: "1:4 BEATS". The total is the bar
+    /// being played (`engineBeats`), which the beat belongs to.
     func statusText(includeAccent: Bool, beat: Int? = nil) -> String {
         if !memoryHint.isEmpty { return memoryHint }
-        var text = "\(beatsPerBar) \(beatsPerBar == 1 ? "BEAT" : "BEATS")"
-        if let beat, beat >= 0, beat < beatsPerBar { text = "\(beat + 1):" + text }
+        var text = "\(engineBeats) \(engineBeats == 1 ? "BEAT" : "BEATS")"
+        if let beat, beat >= 0, beat < engineBeats { text = "\(beat + 1):" + text }
         if subdivisionName != "OFF" { text += " \u{00B7} \(subdivisionName)" }
         if includeAccent { text += " \u{00B7} ACCENT \(accentOn ? "ON" : "OFF")" }
         return text
@@ -134,7 +135,7 @@ struct MeterStrip: View {
 
     var body: some View {
         HStack {
-            BeatLamps(count: model.beatsPerBar, current: indicator.beatIndex,
+            BeatLamps(count: model.engineBeats, current: indicator.beatIndex,
                       flash: indicator.flash, accentOn: model.accentOn)
                 .environment(\.unitScale, u * (wide ? 1.38 : 1))
             Spacer(minLength: 8 * u)

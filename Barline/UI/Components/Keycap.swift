@@ -174,6 +174,13 @@ struct BeatsStepper: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel("Beats per bar")
                 .accessibilityValue("\(beats)")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: if beats < range.upperBound { onIncrement() }
+                    case .decrement: if beats > range.lowerBound { onDecrement() }
+                    @unknown default: break
+                    }
+                }
             stepButton("+", name: "More beats", enabled: beats < range.upperBound, action: onIncrement)
         }
         .frame(height: height * u)
